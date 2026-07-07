@@ -72,6 +72,7 @@ function sanitizeOrder(o) {
     paymentMethod: o.paymentMethod,
     qrCode: o.qrCode,
     qrScannedAt: o.qrScannedAt,
+    notes: o.notes || o.comment || '',
     createdAt: o.createdAt,
   };
 }
@@ -277,35 +278,61 @@ function isToday(dateValue) {
 
 function printReceipt(order) {
   if (!order) return;
+  const TAX_RATE = 0.18;
   const items = order.items || [];
-  const amt = order.totalAmount ?? 0;
+  const currency = order.currency || 'RWF';
+  const formatMoney = (value) => `${currency} ${Number(value || 0).toLocaleString()}`;
+  const rows = items.map((it) => {
+    const name = it.name || it.product?.name || 'Item';
+    const qty = Number(it.qty ?? it.quantity ?? 1) || 1;
+    const unitPrice = Number(it.price ?? it.unitPrice ?? 0) || 0;
+    const lineSubtotal = unitPrice * qty;
+    const lineTax = Number((lineSubtotal * TAX_RATE).toFixed(2));
+    const lineTotal = Number((lineSubtotal + lineTax).toFixed(2));
+    return { name, qty, unitPrice, lineTax, lineTotal };
+  });
+  const subtotal = rows.reduce((sum, row) => sum + Number(row.unitPrice) * Number(row.qty), 0);
+  const tax = Number((subtotal * TAX_RATE).toFixed(2));
+  const total = Number((subtotal + tax).toFixed(2));
   const html = `
     <html><head><title>Receipt — Order ${order._id || order.id}</title>
       <style>
-        body{font-family:Arial,Helvetica,sans-serif;padding:24px;max-width:420px;margin:0 auto}
-        h2{margin:0 0 4px}
+        body{font-family:Arial,Helvetica,sans-serif;padding:24px;max-width:520px;margin:0 auto;color:#222}
+        .header{display:flex;align-items:center;gap:16px;margin-bottom:18px}
+        .logo{width:80px;object-fit:contain}
+        .company{font-size:20px;font-weight:700;margin:0}
+        .meta{color:#555;font-size:12px;line-height:1.5}
         .muted{color:#666;font-size:12px}
         table{width:100%;border-collapse:collapse;margin-top:14px;font-size:13px}
-        td,th{padding:6px 4px;border-bottom:1px solid #eee;text-align:left}
-        .total{display:flex;justify-content:space-between;margin-top:14px;font-weight:700;font-size:15px}
-        .foot{margin-top:20px;text-align:center;font-size:11px;color:#888}
+        td,th{padding:8px;border-bottom:1px solid #eee;text-align:left}
+        th.right,td.right{text-align:right}
+        .total{margin-top:16px;padding-top:10px;border-top:2px solid #ddd;display:flex;justify-content:space-between;font-weight:700;font-size:15px}
+        .foot{margin-top:18px;text-align:center;font-size:11px;color:#888}
       </style>
     </head><body>
-      <h2>QuickCollect</h2>
+      <div class="header">
+        <img class="logo" src="/Quick.png" alt="QUICK COLLECT" />
+        <div>
+          <div class="company">QUICK COLLECT</div>
+          <div class="meta">TIN: 100123456</div>
+        </div>
+      </div>
       <div class="muted">Pickup Receipt — Order #${String(order._id || order.id).slice(-8)}</div>
-      <div class="muted">${order.createdAt ? new Date(order.createdAt).toLocaleString() : ""}</div>
-      <div class="muted">Customer: ${order.user?.name || "Guest"}${order.user?.email ? ` · ${order.user.email}` : ""}</div>
+      <div class="muted">${order.createdAt ? new Date(order.createdAt).toLocaleString() : ''}</div>
+      <div class="muted">Customer: ${order.user?.name || 'Guest'}${order.user?.email ? ` · ${order.user.email}` : ''}</div>
       <table>
-        <thead><tr><th>Item</th><th>Qty</th><th>Total</th></tr></thead>
+        <thead><tr><th>Item</th><th class="right">Qty</th><th class="right">Unit</th><th class="right">VAT 18%</th><th class="right">Total</th></tr></thead>
         <tbody>
-          ${items.map((it) => `<tr><td>${it.name || it.product?.name || ""}</td><td>${it.qty || 1}</td><td>RWF ${(((it.qty || 1) * (it.price || 0))).toLocaleString()}</td></tr>`).join("")}
+          ${rows.map((row) => `<tr><td>${row.name}</td><td class="right">${row.qty}</td><td class="right">${formatMoney(row.unitPrice)}</td><td class="right">${formatMoney(row.lineTax)}</td><td class="right">${formatMoney(row.lineTotal)}</td></tr>`).join('')}
         </tbody>
       </table>
-      <div class="total"><span>Total</span><span>RWF ${Number(amt).toLocaleString()}</span></div>
+      <div class="total"><span>Subtotal</span><span>${formatMoney(subtotal)}</span></div>
+      <div class="total" style="font-weight:500"><span>VAT 18%</span><span>${formatMoney(tax)}</span></div>
+      <div class="total" style="font-size:16px"><span>Total (incl. VAT)</span><span>${formatMoney(total)}</span></div>
       <div class="foot">Collected at counter · Thank you for shopping with us</div>
     </body></html>`;
-  const w = window.open("", "_blank", "width=420,height=640");
-  if (!w) return showToast("Pop-up blocked — allow pop-ups to print receipts.", "error");
+  const w = window.open('', '_blank', 'width=520,height=700');
+  if (!w) return showToast('Pop-up blocked — allow pop-ups to print receipts.', 'error');
   w.document.write(html);
   w.document.close();
   w.focus();
@@ -314,34 +341,46 @@ function printReceipt(order) {
 
 function printShiftSummary({ cashierName, orders, methodTotals, total, revenue }) {
   const rows = orders || [];
+  const currency = 'RWF';
+  const formatMoney = (value) => `${currency} ${Number(value || 0).toLocaleString()}`;
   const html = `
     <html><head><title>Shift Summary — ${new Date().toLocaleDateString()}</title>
       <style>
-        body{font-family:Arial,Helvetica,sans-serif;padding:24px}
-        h2{margin:0 0 2px}
-        table{width:100%;border-collapse:collapse;margin-top:14px;font-size:12px}
-        td,th{padding:6px 8px;border-bottom:1px solid #eee;text-align:left}
-        .summary{display:flex;gap:24px;margin-top:14px}
-        .summary div{font-size:13px}
-        .summary b{display:block;font-size:18px}
+        body{font-family:Arial,Helvetica,sans-serif;padding:24px;color:#222;background:#fff}
+        .header{display:flex;align-items:center;gap:16px;margin-bottom:20px}
+        .logo{width:90px;object-fit:contain}
+        .company{font-size:20px;font-weight:700;margin:0}
+        .meta{color:#555;font-size:12px;line-height:1.5}
+        .summary{display:flex;flex-wrap:wrap;gap:18px;margin-top:18px}
+        .summary div{font-size:13px;background:#f8fafc;padding:12px;border-radius:8px;min-width:130px}
+        .summary b{display:block;font-size:18px;margin-top:6px;color:#111}
+        table{width:100%;border-collapse:collapse;margin-top:22px;font-size:12px}
+        td,th{padding:10px 10px;border-bottom:1px solid #eee;text-align:left}
+        th{background:#f9fafb;color:#111}
       </style>
     </head><body>
-      <h2>QuickCollect — Shift Summary</h2>
-      <div class="muted">Cashier: ${cashierName || "—"} · ${new Date().toLocaleString()}</div>
+      <div class="header">
+        <img class="logo" src="/Quick.png" alt="QUICK COLLECT" />
+        <div>
+          <div class="company">QUICK COLLECT — Shift Summary</div>
+          <div class="meta">TIN: 100123456</div>
+          <div class="meta">Cashier: ${cashierName || '—'} · ${new Date().toLocaleString()}</div>
+        </div>
+      </div>
       <div class="summary">
         <div>Orders Collected<b>${total}</b></div>
-        <div>Total Revenue<b>RWF ${Number(revenue).toLocaleString()}</b></div>
-        ${Object.entries(methodTotals || {}).map(([k, v]) => `<div>${(METHOD_META[k] || METHOD_META.other).label}<b>RWF ${Number(v).toLocaleString()}</b></div>`).join("")}
+        <div>Total Revenue<b>${formatMoney(revenue)}</b></div>
+        ${Object.entries(methodTotals || {}).map(([k, v]) => `<div>${(METHOD_META[k] || METHOD_META.other).label}<b>${formatMoney(v)}</b></div>`).join('')}
       </div>
       <table>
         <thead><tr><th>Order</th><th>Customer</th><th>Method</th><th>Amount</th><th>Time</th></tr></thead>
         <tbody>
-          ${rows.map((o) => `<tr><td>#${String(o._id || o.id).slice(-6)}</td><td>${o.user?.name || "Guest"}</td><td>${(METHOD_META[normalizeMethod(o.paymentMethod)] || METHOD_META.other).label}</td><td>RWF ${Number(o.totalAmount || 0).toLocaleString()}</td><td>${o.qrScannedAt ? new Date(o.qrScannedAt).toLocaleTimeString() : ""}</td></tr>`).join("")}
+          ${rows.map((o) => `<tr><td>#${String(o._id || o.id).slice(-6)}</td><td>${o.user?.name || 'Guest'}</td><td>${(METHOD_META[normalizeMethod(o.paymentMethod)] || METHOD_META.other).label}</td><td>${formatMoney(o.totalAmount || 0)}</td><td>${o.qrScannedAt ? new Date(o.qrScannedAt).toLocaleTimeString() : ''}</td></tr>`).join('')}
         </tbody>
       </table>
     </body></html>`;
-  const w = window.open("", "_blank");
-  if (!w) return showToast("Pop-up blocked", "error");
+  const w = window.open('', '_blank');
+  if (!w) return showToast('Pop-up blocked', 'error');
   w.document.write(html); w.document.close(); w.focus();
   setTimeout(() => { try { w.print(); } catch (e) {} }, 400);
 }
@@ -447,6 +486,7 @@ function OrderDetailsModal({ order, onClose, onDownload, downloadingId, onCollec
             <div><span className="text-[var(--txt3)]">Payment</span><div className="mt-1"><MethodBadge method={order.paymentMethod} /></div></div>
             <div><span className="text-[var(--txt3)]">Amount</span><div className="font-medium mt-1">RWF {Number(order.totalAmount || 0).toLocaleString()}</div></div>
             <div><span className="text-[var(--txt3)]">Placed</span><div className="font-medium mt-1">{order.createdAt ? new Date(order.createdAt).toLocaleString() : "—"}</div></div>
+            <div><span className="text-[var(--txt3)]">Notes</span><div className="font-medium mt-1">{order.notes || order.comment || 'No notes provided.'}</div></div>
             {order.qrScannedAt && (
               <div><span className="text-[var(--txt3)]">Collected</span><div className="font-medium mt-1">{new Date(order.qrScannedAt).toLocaleString()}</div></div>
             )}

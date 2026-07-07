@@ -32,6 +32,25 @@ function App() {
   const [toasts, setToasts] = useState([]);
 
   const API_BASE = resolveApiBase(import.meta.env.VITE_API_BASE);
+  const fetchNotifications = async (token) => {
+    try {
+      const res = await fetch(`${API_BASE}/api/notifications`, { headers: { Authorization: `Bearer ${token}` } });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data && Array.isArray(data.notifications)) {
+        setNotifications(data.notifications.map(n => ({
+          id: n._id || n.id || Date.now(),
+          title: n.title,
+          content: n.content,
+          text: n.title + (n.content ? ` — ${n.content}` : ''),
+          createdAt: n.createdAt,
+        })));
+      }
+    } catch (err) {
+      console.warn('Failed to load notifications', err);
+    }
+  };
+
   useEffect(() => {
     const token = localStorage.getItem("token");
     if (!token) { setLoading(false); return; }
@@ -43,6 +62,7 @@ function App() {
         const normalized = { ...data.user, role: (data.user.role || '').toLowerCase() };
         localStorage.setItem('user', JSON.stringify(normalized));
         setUser(normalized);
+        fetchNotifications(token);
       })
       .catch(() => {
         localStorage.removeItem('token');
@@ -59,6 +79,7 @@ function App() {
     const normalized = { ...userData, role: (userData.role || '').toLowerCase() };
     localStorage.setItem('user', JSON.stringify(normalized));
     setUser(normalized);
+    fetchNotifications(token);
     // add welcome notification and dispatch a standardized toast
     const msg = `Welcome ${userData.name?.split(" ")[0] || userData.email}`;
     setNotifications(prev => [{ id: Date.now(), text: msg }, ...prev]);

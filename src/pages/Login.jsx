@@ -54,7 +54,7 @@ export default function Login() {
     }
     setLoading(true);
     try {
-      const payload = { email: form.email.trim(), password: form.password };
+      const payload = { email: form.email.trim(), password: form.password.trim() };
       const res = await fetch(`${API_BASE}/api/auth/login`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -194,9 +194,9 @@ export default function Login() {
 
             <form onSubmit={handleSubmit} className="flex flex-col gap-4">
               <div className="flex flex-col gap-1.5">
-                <label className="text-sm text-gray-700 font-medium">Email or Username</label>
+                <label className="text-sm text-gray-700 font-medium">Email or username</label>
                 <input
-                  type="email"
+                  type="text"
                   name="email"
                   value={form.email}
                   onChange={handleChange}

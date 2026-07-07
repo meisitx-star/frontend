@@ -204,6 +204,9 @@ export default function Pay() {
     const payload = result.qrPayload;
     const encoded = encodeURIComponent(payload);
     const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=500x500&data=${encoded}`;
+    const orderSubtotal = result.order?.subtotal ?? (result.order?.items ? result.order.items.reduce((sum, i) => sum + ((Number(i.qty || i.quantity || 1)) * (Number(i.price || i.unitPrice || 0))), 0) : 0);
+    const orderTax = Number((orderSubtotal * 0.18).toFixed(2));
+    const orderTotal = result.order?.totalAmount ?? result.order?.amount ?? Number((orderSubtotal + orderTax).toFixed(2));
     return (
       <div className="min-h-screen flex items-center justify-center p-6">
         <div className="max-w-md w-full bg-white rounded-2xl p-6 shadow-lg" style={{ backgroundColor: 'var(--card-bg)' }}>
@@ -211,7 +214,9 @@ export default function Pay() {
           <p className="text-sm text-gray-500 mb-4">Order ID: {result.order._id}</p>
           <img src={qrUrl} alt="QR code" className="w-full h-auto rounded-md mb-4" />
           <div className="text-sm text-gray-700 mb-4">
-            <strong>Total:</strong> RWF {result.order.totalAmount.toLocaleString()}
+            <div className="flex justify-between"><span>Subtotal</span><span>RWF {orderSubtotal.toLocaleString()}</span></div>
+            <div className="flex justify-between"><span>VAT 18%</span><span>RWF {orderTax.toLocaleString()}</span></div>
+            <div className="flex justify-between font-semibold"><span>Total (incl. VAT)</span><span>RWF {orderTotal.toLocaleString()}</span></div>
           </div>
           <div className="flex gap-2">
             <a href={qrUrl} download={`order-${result.order._id}-qr.png`} className="px-4 py-2 bg-amber-500 text-white rounded-lg">Download QR</a>
@@ -226,7 +231,12 @@ export default function Pay() {
     <div className="min-h-screen flex items-center justify-center p-6" style={{ backgroundColor: 'var(--body-bg)', color: 'var(--body-text)' }}>
       <div className="max-w-2xl w-full bg-white rounded-2xl p-6 shadow-lg" style={{ backgroundColor: 'var(--card-bg)' }}>
         <h2 className="text-xl font-bold mb-4">Complete Payment</h2>
-        <p className="text-sm text-gray-500 mb-4">Order ID: {order._id} — Total: RWF {order.totalAmount.toLocaleString()}</p>
+        <p className="text-sm text-gray-500 mb-4">Order ID: {order._id}</p>
+        <div className="text-sm text-gray-700 mb-4">
+          <div className="flex justify-between"><span>Subtotal</span><span>RWF {((order.subtotal ?? (order.items ? order.items.reduce((sum, i) => sum + ((Number(i.qty || i.quantity || 1)) * (Number(i.price || i.unitPrice || 0))), 0) : 0))).toLocaleString()}</span></div>
+          <div className="flex justify-between"><span>VAT 18%</span><span>RWF {Number((((order.subtotal ?? (order.items ? order.items.reduce((sum, i) => sum + ((Number(i.qty || i.quantity || 1)) * (Number(i.price || i.unitPrice || 0))), 0) : 0))) * 0.18)).toFixed(2)}</span></div>
+          <div className="flex justify-between font-semibold"><span>Total (incl. VAT)</span><span>RWF {(order.totalAmount ?? order.amount ?? Number(((order.subtotal ?? (order.items ? order.items.reduce((sum, i) => sum + ((Number(i.qty || i.quantity || 1)) * (Number(i.price || i.unitPrice || 0))), 0) : 0))) * 1.18)).toLocaleString()}</span></div>
+        </div>
 
         <div className="mb-4">
           <label className="block text-sm font-medium mb-2">Choose payment method</label>

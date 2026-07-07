@@ -26,6 +26,7 @@ import {
   FiShoppingCart, FiClipboard, FiBell, FiBarChart2,
 } from "react-icons/fi";
 import { showToast } from '../lib/toast';
+import { APPROVED_CATEGORY_NAMES } from '../lib/categories';
 
 const API_BASE = resolveApiBase(import.meta.env.VITE_API_BASE);
 
@@ -452,7 +453,7 @@ function PageProducts({ products = [], setProducts, categories = [] }) {
   const [form, setForm] = useState({ name:"", category:"", price:"", regularPrice:"", stock:"", sku:"", threshold: "5", status:"active", description:"", image:"", images: [] });
   const [fileUploading, setFileUploading] = useState(false);
 
-  const categoryOptions = categories.length ? categories.map(c => c.name) : ["Electronics","Groceries","Clothing","Beverages","Essentials","Sports","Toys","Beauty"];
+  const categoryOptions = categories.length ? categories.map(c => c.name) : APPROVED_CATEGORY_NAMES;
 
   const filtered = useMemo(() => (products || []).filter(p => {
     const q = search.toLowerCase();
@@ -992,16 +993,36 @@ function PageOrders({ orders = [], setOrders }) {
   const printPickList = (order) => {
     if (!order) return;
     const items = order.items || [];
+    const rows = items.map((it) => ({
+      name: it.name || it.product?.name || 'Item',
+      qty: Number(it.qty ?? it.quantity ?? 1),
+    }));
     const html = `
       <html><head><title>Pick List — Order ${order._id || order.id}</title>
-        <style>body{font-family:Arial,Helvetica,sans-serif;padding:20px}table{width:100%;border-collapse:collapse}td,th{padding:8px;border:1px solid #ddd;text-align:left}h2{margin-top:0}</style>
+        <style>
+          body{font-family:Arial,Helvetica,sans-serif;padding:24px;color:#222}
+          .header{display:flex;align-items:center;gap:16px;margin-bottom:18px}
+          .logo{width:90px;object-fit:contain}
+          .company{font-size:20px;font-weight:700;margin:0}
+          .meta{font-size:12px;color:#555;line-height:1.5}
+          table{width:100%;border-collapse:collapse;margin-top:18px;font-size:13px}
+          th,td{padding:10px;border:1px solid #e5e7eb;text-align:left}
+          th{background:#f8fafc}
+          .checkbox{font-size:16px;text-align:center}
+        </style>
       </head><body>
-        <h2>Pick List — Order ${order._id || order.id}</h2>
-        <div><strong>Customer:</strong> ${order.user?.name || order.customer || ''}</div>
-        <div><strong>Status:</strong> ${order.status}</div>
-        <br/>
-        <table><thead><tr><th>Item</th><th>Qty</th><th>Picked ✓</th></tr></thead><tbody>
-        ${items.map(it => `<tr><td>${it.name || it.product?.name || ''}</td><td>${it.qty || it.quantity || 1}</td><td>&#9633;</td></tr>`).join('')}
+        <div class="header">
+          <img class="logo" src="/Quick.png" alt="QUICK COLLECT" />
+          <div>
+            <div class="company">QUICK COLLECT</div>
+            <div class="meta">TIN: 100123456</div>
+            <div class="meta">Pick List — Order ${order._id || order.id}</div>
+          </div>
+        </div>
+        <div style="font-size:13px;color:#555;margin-bottom:14px;"><strong>Customer:</strong> ${order.user?.name || order.customer || 'Guest'}<br />
+          <strong>Status:</strong> ${order.status || 'N/A'}</div>
+        <table><thead><tr><th>Item</th><th>Qty</th><th class="checkbox">Picked</th></tr></thead><tbody>
+        ${rows.map((row) => `<tr><td>${row.name}</td><td>${row.qty}</td><td class="checkbox">&#9633;</td></tr>`).join('')}
         </tbody></table>
       </body></html>`;
     const w = window.open('', '_blank');
@@ -1103,9 +1124,16 @@ function PageOrders({ orders = [], setOrders }) {
 }
 
 function PageReports() {
+  const { user } = useAuth();
   const [report, setReport] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [fromDate, setFromDate] = useState(() => {
+    const d = new Date();
+    d.setDate(d.getDate() - 30);
+    return d.toISOString().slice(0, 10);
+  });
+  const [toDate, setToDate] = useState(() => new Date().toISOString().slice(0, 10));
   const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null;
   const authHeaders = { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) };
 
@@ -1113,7 +1141,11 @@ function PageReports() {
     setLoading(true);
     setError('');
     try {
-      const res = await fetch(`${API_BASE}/api/stock-movements/report`, { headers: authHeaders });
+      const params = new URLSearchParams();
+      if (fromDate) params.set('from', new Date(fromDate).toISOString());
+      if (toDate) params.set('to', new Date(toDate).toISOString());
+      const url = `${API_BASE}/api/stock-movements/report?${params.toString()}`;
+      const res = await fetch(url, { headers: authHeaders });
       const body = await safeParseResponse(res);
       if (!res.ok) throw new Error(body.message || body._text || 'Failed to fetch report');
       setReport(body);
@@ -1133,19 +1165,34 @@ function PageReports() {
       rank: index + 1,
       product: item.name,
       stock: item.stock,
+      branch: item.branch || user?.branch || 'Unknown',
     }));
-    const csv = arrayToCSV(rows, ['rank', 'product', 'stock']);
+    const csv = arrayToCSV(rows, ['rank', 'product', 'stock', 'branch']);
     downloadCSV(`stock-report-${new Date().toISOString().slice(0,10)}.csv`, csv);
   };
 
   const totalAdded = report ? report.totalAdded || 0 : 0;
   const totalRemoved = report ? Math.abs(report.totalRemoved || 0) : 0;
+  const branchLabel = user?.branch ? `Branch: ${user.branch}` : 'All branches';
 
   return (
     <div>
-      <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', marginBottom:16 }}>
-        <div style={{ fontSize:18, fontWeight:500 }}>Stock Reports</div>
-        <div style={{ display:'flex', gap:8, flexWrap:'wrap' }}>
+      <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', marginBottom:16, flexWrap:'wrap', gap:12 }}>
+        <div>
+          <div style={{ fontSize:18, fontWeight:500 }}>Stock Reports</div>
+          <div style={{ fontSize:13, color:'var(--txt3)' }}>{branchLabel}</div>
+        </div>
+        <div style={{ display:'flex', alignItems:'center', gap:10, flexWrap:'wrap' }}>
+          <div style={{ display:'flex', gap:8, alignItems:'center' }}>
+            <label style={{ display:'flex', flexDirection:'column', fontSize:12, color:'var(--txt3)' }}>
+              From
+              <input type="date" value={fromDate} onChange={e => setFromDate(e.target.value)} className="vc-input" style={{ height:32 }} />
+            </label>
+            <label style={{ display:'flex', flexDirection:'column', fontSize:12, color:'var(--txt3)' }}>
+              To
+              <input type="date" value={toDate} onChange={e => setToDate(e.target.value)} className="vc-input" style={{ height:32 }} />
+            </label>
+          </div>
           <Btn size="sm" onClick={fetchReport}><FiRefreshCw size={14} /> Refresh</Btn>
           <Btn size="sm" variant="primary" onClick={exportReport} disabled={!report || !report.topLowStock || report.topLowStock.length === 0}>
             <FiDownload size={12} /> Export Low Stock

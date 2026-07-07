@@ -9,18 +9,9 @@ import {
 } from "react-icons/fi";
 import { loadCart, saveCart, findItemIndex } from '../lib/cart.js';
 import { getPriceDetails } from '../lib/pricing';
+import { CATEGORY_CARD_DATA } from '../lib/categories';
 
-export const CATEGORIES = [
-  { label: "Electrical Cables & Wires", emoji: "🔌", color: "#fff0f0" },
-  { label: "Switches & Sockets",       emoji: "🔘", color: "#f0f4ff" },
-  { label: "Circuit Breakers",         emoji: "⚡", color: "#fff8f0" },
-  { label: "LED Lighting",             emoji: "💡", color: "#f8f0ff" },
-  { label: "Solar & Inverters",        emoji: "🔋", color: "#f0fff4" },
-  { label: "Batteries & Generators",   emoji: "🛠️", color: "#fffdf0" },
-  { label: "Electrical Panels",        emoji: "📟", color: "#f0f9ff" },
-  { label: "Cement & Aggregates",      emoji: "🧱", color: "#f0fff8" },
-  { label: "Roofing, Tiles & Paint",    emoji: "🏠", color: "#faf0ff" },
-];
+export const CATEGORIES = CATEGORY_CARD_DATA;
 
 // popular products fetched from backend
 const API_BASE = import.meta.env.VITE_API_BASE || "http://localhost:5000";
@@ -236,11 +227,13 @@ export default function Home() {
             <Link to="/shop" className="text-amber-600 hover:text-amber-500 text-sm font-semibold flex items-center gap-1">View All <FiArrowRight size={14}/></Link>
           </div>
           <div className="grid grid-cols-3 sm:grid-cols-5 lg:grid-cols-9 gap-3">
-            {CATEGORIES.map(({label,emoji,color}) => (
+            {CATEGORIES.map(({label, icon:Icon, color}) => (
               <Link key={label} to={`/shop?category=${encodeURIComponent(label)}`}
                 className="flex flex-col items-center gap-2 rounded-2xl p-3 transition-all"
                 style={{backgroundColor:color}}>
-                <div className="w-12 h-12 flex items-center justify-center text-3xl">{emoji}</div>
+                <div className="w-12 h-12 flex items-center justify-center rounded-xl" style={{ backgroundColor: 'rgba(255,255,255,0.7)' }}>
+                  <Icon size={20} style={{ color: 'var(--body-text)' }} />
+                </div>
                 <span className="text-xs font-medium text-center leading-tight" style={{ color:'var(--body-text)' }}>{label}</span>
               </Link>
             ))}

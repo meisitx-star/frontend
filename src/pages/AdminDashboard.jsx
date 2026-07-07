@@ -28,6 +28,7 @@ import {
 } from "react-icons/fi";
 import { MdQrCode2 } from "react-icons/md";
 import { showToast } from '../lib/toast';
+import { APPROVED_CATEGORY_NAMES } from '../lib/categories';
 
 let API_BASE = import.meta.env.VITE_API_BASE || 'http://localhost:5000';
 // normalize short forms like ":5000" -> include protocol+host
@@ -81,6 +82,7 @@ function sanitizeOrder(o) {
     paymentMethod: o.paymentMethod,
     qrCode: o.qrCode,
     qrPayload: o.qrPayload,
+    notes: o.notes || o.comment || '',
     createdAt: o.createdAt,
   };
 }
@@ -93,37 +95,10 @@ function getOrderItemImage(item) {
 // ─────────────────────────────────────────────────────────────
 // Runtime state (loaded from API)
 // ─────────────────────────────────────────────────────────────
-// Data is fetched from backend where possible. Fallback to small mocks when API unreachable.
-const MOCK_ORDERS = [];
+// Data is fetched from backend wherever possible.
 
-const MOCK_PRODUCTS = [];
-
-const MOCK_CUSTOMERS = [];
-
-const MOCK_PAYMENTS = [];
-
-const MOCK_CATEGORIES = [];
-
-const MOCK_STAFF = [];
-
-// Disable mock admin data in favor of real backend data
-const USE_MOCK_ADMIN_DATA = false;
-
-const WEEKLY_REVENUE = [];
-
-const MONTHLY_TREND = [];
-
-const CAT_REVENUE = [];
-
-const STATUS_PIE = [];
-
-const ACTIVITY_LOG = [];
-
-const NOTIFICATIONS = [];
-
-const COLLECTION_QUEUE = [];
-
-const MONTHLY_REPORT = [];
+// ─────────────────────────────────────────────────────────────
+// UTILITY COMPONENTS
 
 // ─────────────────────────────────────────────────────────────
 // UTILITY COMPONENTS
@@ -442,6 +417,41 @@ function PageOverview({ setPage, orders = [], products = [] }) {
       refunded: official.refunded,
     });
   }, [official]);
+  const statusPie = useMemo(() => {
+    const values = {};
+    (orders || []).forEach(o => {
+      const status = (o.status || 'unknown').toLowerCase();
+      values[status] = (values[status] || 0) + 1;
+    });
+    const total = Object.values(values).reduce((sum, v) => sum + v, 0);
+    const palette = {
+      pending: COLORS.amber.solid,
+      paid: COLORS.blue.solid,
+      preparing: COLORS.purple.solid,
+      ready: COLORS.teal.solid,
+      collected: COLORS.green.solid,
+      cancelled: COLORS.red.solid,
+      unknown: COLORS.gray.solid,
+    };
+    return Object.entries(values).map(([name, value]) => ({
+      name: name.charAt(0).toUpperCase() + name.slice(1),
+      value: total ? Math.round((value / total) * 100) : 0,
+      color: palette[name] || COLORS.gray.solid,
+    }));
+  }, [orders]);
+
+  const activityLog = useMemo(() => {
+    return (orders || [])
+      .slice()
+      .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
+      .slice(0, 6)
+      .map(o => ({
+        text: `Order #${(o._id || o.id || '').toString().slice(-8)} ${o.status || 'updated'}`,
+        time: new Date(o.createdAt || o.updatedAt || Date.now()).toLocaleString(),
+        color: o.status === 'cancelled' ? COLORS.red.solid : o.status === 'paid' || o.status === 'collected' ? COLORS.green.solid : COLORS.amber.solid,
+      }));
+  }, [orders]);
+
   const lowStock = (products || []).filter(p => typeof p.stock === 'number' && p.stock <= (p.threshold || 5)).length;
 
   const dateStr = now.toLocaleString(undefined, { dateStyle: 'full', timeStyle: 'short' });
@@ -494,17 +504,17 @@ function PageOverview({ setPage, orders = [], products = [] }) {
         <div className="vc-chart">
           <div className="vc-chart-title">Order Status Distribution</div>
           <div className="flex flex-wrap gap-3 mb-2">
-            {STATUS_PIE.map(s => (
+            {statusPie.map(s => (
               <div key={s.name} className="vc-legend-item"><span className="vc-legend-color" style={{ background: s.color }} />{s.name} {s.value}%</div>
             ))}
           </div>
-          { (STATUS_PIE || []).length === 0 ? (
+          { (statusPie || []).length === 0 ? (
             <div className="p-4 vc-txt3">No data available</div>
           ) : (
             <ResponsiveContainer width="100%" height={150}>
               <PieChart>
-                <Pie data={STATUS_PIE} dataKey="value" innerRadius={40} outerRadius={65} paddingAngle={2}>
-                  {STATUS_PIE.map((s, i) => <Cell key={i} fill={s.color} />)}
+                <Pie data={statusPie} dataKey="value" innerRadius={40} outerRadius={65} paddingAngle={2}>
+                  {statusPie.map((s, i) => <Cell key={i} fill={s.color} />)}
                 </Pie>
                 <Tooltip formatter={v => `${v}%`} contentStyle={{ fontSize:12, borderRadius:8, border:"0.5px solid var(--brd)" }} />
               </PieChart>
@@ -541,10 +551,10 @@ function PageOverview({ setPage, orders = [], products = [] }) {
 
       {/* Activity log */}
       <Panel title="Recent Activity" icon={<FiActivity />}>
-        {(ACTIVITY_LOG || []).length === 0 ? (
+        {(activityLog || []).length === 0 ? (
           <div className="p-4 vc-txt3">No activity available</div>
         ) : (
-          ACTIVITY_LOG.map((a, i) => (
+          activityLog.map((a, i) => (
             <div key={i} className="flex gap-2 py-2 border-b text-sm" style={{ borderColor: 'var(--brd)' }}>
               <div className="w-2 h-2 rounded-full mt-1 flex-shrink-0" style={{ background: a.color }} />
               <div>
@@ -600,19 +610,63 @@ function PageOrders({ orders = [] }) {
   const printInvoice = (order) => {
     if (!order) return;
     const items = order.items || [];
-    const amt = order.totalAmount ?? order.amount ?? 0;
+    const TAX_RATE = 0.18;
+    const currency = order.currency || 'RWF';
+    const formatMoney = (value) => `${currency} ${Number(value || 0).toFixed(2)}`;
+    const rows = items.map((it) => {
+      const name = it.name || it.product?.name || it.product || 'Item';
+      const qty = Number(it.qty ?? it.quantity ?? 1);
+      const unitPrice = Number(it.price ?? it.unitPrice ?? 0);
+      const lineSubtotal = qty * unitPrice;
+      const lineTax = Number((lineSubtotal * TAX_RATE).toFixed(2));
+      const lineTotal = Number((lineSubtotal + lineTax).toFixed(2));
+      return { name, qty, unitPrice, lineTax, lineTotal };
+    });
+    const subtotal = rows.reduce((sum, row) => sum + row.unitPrice * row.qty, 0);
+    const tax = Number((subtotal * TAX_RATE).toFixed(2));
+    const total = Number((subtotal + tax).toFixed(2));
     const html = `
       <html><head><title>Invoice ${order._id || order.id}</title>
-        <style>body{font-family:Arial,Helvetica,sans-serif;padding:20px}table{width:100%;border-collapse:collapse}td,th{padding:8px;border:1px solid #ddd}h2{margin-top:0}</style>
+        <style>
+          body{font-family:Arial,Helvetica,sans-serif;padding:24px;max-width:800px;margin:0 auto;color:#222;background:#fff}
+          .header{display:flex;align-items:center;gap:18px;margin-bottom:20px}
+          .logo{width:110px;max-height:110px;object-fit:contain}
+          .company{font-size:22px;font-weight:700;letter-spacing:0.02em;margin:0}
+          .meta{font-size:12px;color:#555;line-height:1.6}
+          .section-title{margin:24px 0 10px;font-size:16px;color:#111;font-weight:700}
+          table{width:100%;border-collapse:collapse;font-size:13px}
+          th,td{padding:10px 12px;border:1px solid #e5e7eb;text-align:left}
+          th{background:#f9fafb;color:#111}
+          .total-row td{font-weight:700;border-top:2px solid #ddd}
+          .right{text-align:right}
+        </style>
       </head><body>
-        <h2>Invoice — Order ${order._id || order.id}</h2>
-        <div><strong>Customer:</strong> ${order.user?.name || order.customer || ''}</div>
-        <div><strong>Date:</strong> ${order.createdAt ? new Date(order.createdAt).toLocaleString() : ''}</div>
-        <br/>
-        <table><thead><tr><th>Item</th><th>Qty</th><th>Price</th><th>Total</th></tr></thead><tbody>
-        ${items.map(it => `<tr><td>${it.name||it.product||''}</td><td>${it.qty||it.quantity||1}</td><td>${it.price||it.unitPrice||''}</td><td>${(it.qty||1)* (it.price||it.unitPrice||0)}</td></tr>`).join('')}
-        </tbody></table>
-        <h3>Total: ${amt}</h3>
+        <div class="header">
+          <img class="logo" src="/Quick.png" alt="QUICK COLLECT" />
+          <div>
+            <div class="company">QUICK COLLECT</div>
+            <div class="meta">TIN: 100123456</div>
+            <div class="meta">Invoice #: ${order._id || order.id}</div>
+            <div class="meta">Date: ${order.createdAt ? new Date(order.createdAt).toLocaleString() : ''}</div>
+          </div>
+        </div>
+        <div class="section-title">Bill To</div>
+        <div class="meta">
+          ${order.user?.name || order.customer || 'Guest'}<br />
+          ${order.user?.email || ''}${order.user?.phone ? `<br/>${order.user.phone}` : ''}
+        </div>
+        <div class="section-title">Order Items</div>
+        <table>
+          <thead><tr><th>Item</th><th class="right">Qty</th><th class="right">Unit Price</th><th class="right">VAT 18%</th><th class="right">Total</th></tr></thead>
+          <tbody>
+            ${rows.map((row) => `<tr><td>${row.name}</td><td class="right">${row.qty}</td><td class="right">${formatMoney(row.unitPrice)}</td><td class="right">${formatMoney(row.lineTax)}</td><td class="right">${formatMoney(row.lineTotal)}</td></tr>`).join('')}
+          </tbody>
+          <tfoot>
+            <tr><td colspan="4" class="right" style="font-weight:700;border-top:2px solid #ddd;">Subtotal</td><td class="right" style="font-weight:700;border-top:2px solid #ddd;">${formatMoney(subtotal)}</td></tr>
+            <tr><td colspan="4" class="right">VAT 18%</td><td class="right">${formatMoney(tax)}</td></tr>
+            <tr class="total-row"><td colspan="4" class="right">Total (incl. VAT)</td><td class="right">${formatMoney(total)}</td></tr>
+          </tfoot>
+        </table>
       </body></html>`;
     const w = window.open('', '_blank');
     if (!w) return showToast('Pop-up blocked', 'error');
@@ -637,23 +691,60 @@ function PageOrders({ orders = [] }) {
       // load html2canvas and jspdf if not already present
       await loadScript('https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js');
       await loadScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js');
-      const container = document.createElement('div');
-      container.style.position = 'fixed'; container.style.left = '-9999px'; container.style.top = '0'; container.style.width = '800px';
       const items = order.items || [];
-      const amt = order.totalAmount ?? order.amount ?? 0;
+      const TAX_RATE = 0.18;
+      const currency = order.currency || 'RWF';
+      const formatMoney = (value) => `${currency} ${Number(value || 0).toFixed(2)}`;
+      const rows = items.map((it) => {
+        const name = it.name || it.product?.name || it.product || 'Item';
+        const qty = Number(it.qty ?? it.quantity ?? 1);
+        const unitPrice = Number(it.price ?? it.unitPrice ?? 0);
+        const lineSubtotal = qty * unitPrice;
+        const lineTax = Number((lineSubtotal * TAX_RATE).toFixed(2));
+        const lineTotal = Number((lineSubtotal + lineTax).toFixed(2));
+        return { name, qty, unitPrice, lineTax, lineTotal };
+      });
+      const subtotal = rows.reduce((sum, row) => sum + row.unitPrice * row.qty, 0);
+      const tax = Number((subtotal * TAX_RATE).toFixed(2));
+      const total = Number((subtotal + tax).toFixed(2));
+      const container = document.createElement('div');
+      container.style.position = 'fixed';
+      container.style.left = '-9999px';
+      container.style.top = '0';
+      container.style.width = '820px';
       container.innerHTML = `
-        <div style="font-family:Arial,Helvetica,sans-serif;padding:20px;width:760px;">
-          <h2>Invoice — Order ${order._id || order.id}</h2>
-          <div><strong>Customer:</strong> ${order.user?.name || order.customer || ''}</div>
-          <div><strong>Date:</strong> ${order.createdAt ? new Date(order.createdAt).toLocaleString() : ''}</div>
-          <br/>
-          <table style="width:100%;border-collapse:collapse;font-size:12px;">
-            <thead><tr><th style="text-align:left;border-bottom:1px solid #ddd;padding:6px">Item</th><th style="border-bottom:1px solid #ddd;padding:6px">Qty</th><th style="border-bottom:1px solid #ddd;padding:6px">Price</th><th style="border-bottom:1px solid #ddd;padding:6px">Total</th></tr></thead>
+        <div style="font-family:Arial,Helvetica,sans-serif;padding:32px;width:780px;color:#222;background:#fff;">
+          <div style="display:flex;align-items:center;gap:16px;margin-bottom:22px;">
+            <img src="/Quick.png" alt="QUICK COLLECT" style="width:100px;object-fit:contain;" />
+            <div>
+              <div style="font-size:22px;font-weight:700;letter-spacing:0.02em;">QUICK COLLECT</div>
+              <div style="font-size:12px;color:#555;margin-top:4px;">TIN: 100123456</div>
+              <div style="font-size:12px;color:#555;margin-top:2px;">Invoice #: ${order._id || order.id}</div>
+              <div style="font-size:12px;color:#555;">Date: ${order.createdAt ? new Date(order.createdAt).toLocaleString() : ''}</div>
+            </div>
+          </div>
+          <div style="margin-bottom:18px;font-size:13px;color:#333;">
+            <strong>Bill To:</strong><br />
+            ${order.user?.name || order.customer || 'Guest'}<br />
+            ${order.user?.email || ''}${order.user?.phone ? `<br/>${order.user.phone}` : ''}
+          </div>
+          <table style="width:100%;border-collapse:collapse;font-size:13px;">
+            <thead><tr>
+              <th style="text-align:left;border-bottom:2px solid #ddd;padding:10px 8px;background:#f8fafc;">Item</th>
+              <th style="border-bottom:2px solid #ddd;padding:10px 8px;background:#f8fafc;text-align:right;">Qty</th>
+              <th style="border-bottom:2px solid #ddd;padding:10px 8px;background:#f8fafc;text-align:right;">Unit Price</th>
+              <th style="border-bottom:2px solid #ddd;padding:10px 8px;background:#f8fafc;text-align:right;">VAT 18%</th>
+              <th style="border-bottom:2px solid #ddd;padding:10px 8px;background:#f8fafc;text-align:right;">Total</th>
+            </tr></thead>
             <tbody>
-              ${items.map(it => `<tr><td style="padding:6px;border-bottom:1px solid #eee">${it.name||it.product||''}</td><td style="padding:6px;border-bottom:1px solid #eee">${it.qty||it.quantity||1}</td><td style="padding:6px;border-bottom:1px solid #eee">${it.price||it.unitPrice||''}</td><td style="padding:6px;border-bottom:1px solid #eee">${(it.qty||1)*(it.price||it.unitPrice||0)}</td></tr>`).join('')}
+              ${rows.map((row) => `<tr><td style="padding:10px 8px;border-bottom:1px solid #eee;">${row.name}</td><td style="padding:10px 8px;border-bottom:1px solid #eee;text-align:right;">${row.qty}</td><td style="padding:10px 8px;border-bottom:1px solid #eee;text-align:right;">${formatMoney(row.unitPrice)}</td><td style="padding:10px 8px;border-bottom:1px solid #eee;text-align:right;">${formatMoney(row.lineTax)}</td><td style="padding:10px 8px;border-bottom:1px solid #eee;text-align:right;">${formatMoney(row.lineTotal)}</td></tr>`).join('')}
             </tbody>
+            <tfoot>
+              <tr><td colspan="4" style="padding:10px 8px;text-align:right;font-weight:700;border-top:2px solid #ddd;">Subtotal</td><td style="padding:10px 8px;text-align:right;font-weight:700;border-top:2px solid #ddd;">${formatMoney(subtotal)}</td></tr>
+              <tr><td colspan="4" style="padding:8px 8px;text-align:right;">VAT 18%</td><td style="padding:8px 8px;text-align:right;">${formatMoney(tax)}</td></tr>
+              <tr><td colspan="4" style="padding:10px 8px;text-align:right;font-weight:700;border-top:1px solid #ddd;">Total (incl. VAT)</td><td style="padding:10px 8px;text-align:right;font-weight:700;border-top:1px solid #ddd;">${formatMoney(total)}</td></tr>
+            </tfoot>
           </table>
-          <div style="text-align:right;margin-top:12px;font-weight:600">Total: ${amt}</div>
         </div>`;
       document.body.appendChild(container);
       // use html2canvas to render
@@ -720,6 +811,26 @@ function PageOrders({ orders = [] }) {
     date: o.createdAt ? new Date(o.createdAt).toLocaleString() : '',
     qrCode: o.qrCode || null,
   })), [filteredOrders]);
+
+  const invoiceData = useMemo(() => {
+    const items = selected?.items || [];
+    const TAX_RATE = 0.18;
+    const currency = selected?.currency || 'RWF';
+    const rows = (items || []).map((it) => {
+      const name = it.name || it.product?.name || it.product || 'Item';
+      const qty = Number(it.qty ?? it.quantity ?? 1) || 1;
+      const unitPrice = Number(it.price ?? it.unitPrice ?? 0) || 0;
+      const lineSubtotal = qty * unitPrice;
+      const lineTax = Number((lineSubtotal * TAX_RATE).toFixed(2));
+      const lineTotal = Number((lineSubtotal + lineTax).toFixed(2));
+      return { name, qty, unitPrice, lineTax, lineTotal };
+    });
+    const subtotal = rows.reduce((sum, row) => sum + row.unitPrice * row.qty, 0);
+    const tax = Number((subtotal * TAX_RATE).toFixed(2));
+    const total = Number((subtotal + tax).toFixed(2));
+    const formatMoney = (value) => `${currency} ${Number(value || 0).toLocaleString()}`;
+    return { rows, subtotal, tax, total, formatMoney };
+  }, [selected]);
 
   return (
     <div>
@@ -866,6 +977,7 @@ function PageOrders({ orders = [] }) {
                       ["Items",     `${(selected.items && selected.items.length) || selected.items || 0} item(s)` ],
                       ["Amount",    amt ? `RWF ${Number(amt).toLocaleString()}` : 'No data'],
                       ["Date",      selected.createdAt ? new Date(selected.createdAt).toLocaleString() : selected.date || ''],
+                      ["Notes",     selected.notes || 'No notes provided.'],
                       ["QR Token",  selected.qrCode ? (
                         <div className="flex flex-col gap-2 items-start">
                           <div className="flex items-center gap-2">
@@ -922,27 +1034,42 @@ function PageOrders({ orders = [] }) {
                     <tr>
                       <th className="text-left border-b p-2" style={{ borderColor: 'var(--brd)' }}>Item</th>
                       <th className="border-b p-2" style={{ borderColor: 'var(--brd)' }}>Qty</th>
-                      <th className="border-b p-2" style={{ borderColor: 'var(--brd)' }}>Price</th>
-                      <th className="border-b p-2" style={{ borderColor: 'var(--brd)' }}>Total</th>
+                      <th className="border-b p-2" style={{ borderColor: 'var(--brd)' }}>Unit Price</th>
+                      <th className="border-b p-2" style={{ borderColor: 'var(--brd)' }}>VAT 18%</th>
+                      <th className="border-b p-2" style={{ borderColor: 'var(--brd)' }}>Line Total</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {(selected.items||[]).map((it,i) => (
+                    {(invoiceData.rows || []).map((it, i) => (
                       <tr key={i}>
                         <td className="p-2 border-b" style={{ borderColor: 'var(--brd)' }}>
                           <div className="flex items-center gap-2">
-                            <img src={getOrderItemImage(it)} alt={it.name||it.product?.name||''} className="w-10 h-10 object-cover rounded" />
-                            <span>{it.name||it.product?.name||''}</span>
+                            <img src={getOrderItemImage(selected.items?.[i] || {})} alt={it.name || ''} className="w-10 h-10 object-cover rounded" />
+                            <span>{it.name}</span>
                           </div>
                         </td>
-                        <td className="p-2 border-b" style={{ borderColor: 'var(--brd)' }}>{it.qty||it.quantity||1}</td>
-                        <td className="p-2 border-b" style={{ borderColor: 'var(--brd)' }}>RWF {Number(it.price||it.unitPrice||0).toLocaleString()}</td>
-                        <td className="p-2 border-b" style={{ borderColor: 'var(--brd)' }}>RWF {((it.qty||1)*(it.price||it.unitPrice||0)).toLocaleString()}</td>
+                        <td className="p-2 border-b" style={{ borderColor: 'var(--brd)' }}>{it.qty}</td>
+                        <td className="p-2 border-b" style={{ borderColor: 'var(--brd)' }}>RWF {it.unitPrice.toLocaleString()}</td>
+                        <td className="p-2 border-b" style={{ borderColor: 'var(--brd)' }}>RWF {it.lineTax.toLocaleString()}</td>
+                        <td className="p-2 border-b" style={{ borderColor: 'var(--brd)' }}>RWF {it.lineTotal.toLocaleString()}</td>
                       </tr>
                     ))}
                   </tbody>
+                  <tfoot>
+                    <tr>
+                      <td colSpan="4" className="p-2 text-right" style={{ borderColor: 'var(--brd)', fontWeight: 600 }}>Subtotal (excl. VAT)</td>
+                      <td className="p-2 text-right" style={{ borderColor: 'var(--brd)', fontWeight: 600 }}>RWF {invoiceData.subtotal.toLocaleString()}</td>
+                    </tr>
+                    <tr>
+                      <td colSpan="4" className="p-2 text-right" style={{ borderColor: 'var(--brd)' }}>VAT 18%</td>
+                      <td className="p-2 text-right" style={{ borderColor: 'var(--brd)' }}>RWF {invoiceData.tax.toLocaleString()}</td>
+                    </tr>
+                    <tr>
+                      <td colSpan="4" className="p-2 text-right" style={{ borderColor: 'var(--brd)', fontWeight: 700 }}>Total (incl. VAT)</td>
+                      <td className="p-2 text-right" style={{ borderColor: 'var(--brd)', fontWeight: 700 }}>RWF {invoiceData.total.toLocaleString()}</td>
+                    </tr>
+                  </tfoot>
                 </table>
-                <div className="text-right mt-3 font-semibold">Total: {selected.totalAmount ?? selected.amount ?? 0}</div>
               </div>
             )}
 
@@ -1066,7 +1193,7 @@ function PageProducts({ products = [], setProducts }) {
           <SearchInput placeholder="Search products…" value={search} onChange={e => setSearch(e.target.value)} />
           <Select style={{ maxWidth:160 }} value={catFilter} onChange={e => setCatFilter(e.target.value)}>
             <option value="all">All Categories</option>
-            {["Electronics","Groceries","Clothing","Beverages","Essentials","Sports","Toys","Beauty"].map(c => (
+            {APPROVED_CATEGORY_NAMES.map(c => (
               <option key={c} value={c}>{c}</option>
             ))}
           </Select>
@@ -1120,7 +1247,7 @@ function PageProducts({ products = [], setProducts }) {
       >
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div style={{ gridColumn:"1/-1" }}><FormGroup label="Product Name"><Input value={form.name} onChange={e => setForm({...form,name:e.target.value})} placeholder="Product name" /></FormGroup></div>
-          <FormGroup label="Category"><Select value={form.category} onChange={e => setForm({...form,category:e.target.value})}>{["Electronics","Groceries","Clothing","Beverages","Essentials","Sports","Toys","Beauty"].map(c => <option key={c}>{c}</option>)}</Select></FormGroup>
+          <FormGroup label="Category"><Select value={form.category} onChange={e => setForm({...form,category:e.target.value})}>{APPROVED_CATEGORY_NAMES.map(c => <option key={c}>{c}</option>)}</Select></FormGroup>
           <FormGroup label="Regular Price (RWF)"><Input type="number" value={form.regularPrice} onChange={e => setForm({...form,regularPrice:e.target.value})} placeholder="0" /></FormGroup>
           <FormGroup label="Sale Price (RWF)"><Input type="number" value={form.price} onChange={e => setForm({...form,price:e.target.value})} placeholder="0" /></FormGroup>
           <FormGroup label="Stock Quantity"><Input type="number" value={form.stock} onChange={e => setForm({...form,stock:e.target.value})} placeholder="0" /></FormGroup>
@@ -1697,6 +1824,16 @@ function PageCustomers({ orders = [] }) {
     return Object.values(map);
   }, [orders]);
 
+  const activeCount = useMemo(() => customers.filter(c => c.status === 'active').length, [customers]);
+  const suspendedCount = useMemo(() => customers.filter(c => c.status === 'suspended').length, [customers]);
+  const newThisMonth = useMemo(() => {
+    const now = new Date();
+    return customers.filter(c => {
+      const joined = new Date(c.joined);
+      return !isNaN(joined) && joined.getFullYear() === now.getFullYear() && joined.getMonth() === now.getMonth();
+    }).length;
+  }, [customers]);
+
   const filtered = useMemo(() => customers.filter(c => {
     const q = search.toLowerCase();
     const matchSearch = (c.name || '').toLowerCase().includes(q) || (c.email || '').toLowerCase().includes(q);
@@ -1704,22 +1841,29 @@ function PageCustomers({ orders = [] }) {
     return matchSearch && matchStatus;
   }), [search, statusFilter, customers]);
 
+  const handleExport = () => {
+    const rows = filtered.map(c => ({ id: c.id, name: c.name, email: c.email, orders: c.orders, spent: c.spent, joined: c.joined, status: c.status }));
+    const csv = arrayToCSV(rows, ['id','name','email','orders','spent','joined','status']);
+    downloadCSV(`customers-${new Date().toISOString().slice(0,10)}.csv`, csv);
+  };
+
   return (
     <div>
-      <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between", marginBottom:16 }}>
-        <div style={{ fontSize:18, fontWeight:500 }}>Customer Management</div>
-        <Btn size="sm" onClick={() => {
-          const rows = filtered.map(c => ({ id: c.id, name: c.name, email: c.email, orders: c.orders, spent: c.spent, joined: c.joined, status: c.status }));
-          const csv = arrayToCSV(rows, ['id','name','email','orders','spent','joined','status']);
-          downloadCSV(`customers-${new Date().toISOString().slice(0,10)}.csv`, csv);
-        }}><FiDownload size={12} />Export</Btn>
+      <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between", marginBottom:16, gap:12, flexWrap:'wrap' }}>
+        <div>
+          <div style={{ fontSize:18, fontWeight:500 }}>Customer Insights</div>
+          <div style={{ fontSize:13, color:'var(--txt3)' }}>Track customer activity and order value</div>
+        </div>
+        <Btn size="sm" onClick={handleExport}><FiDownload size={12} />Export</Btn>
       </div>
+
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-4">
-        <StatCard label="Total Customers"   value="2,847" color="blue"  icon={<FiUsers />} />
-        <StatCard label="Active"            value="2,614" color="green" icon={<FiCheck />} />
-        <StatCard label="New This Month"    value="143"   color="amber" icon={<FiUser />} />
-        <StatCard label="Suspended"         value="12"    color="red"   icon={<FiX />} />
+        <StatCard label="Total Customers" value={customers.length || 'No data available'} color="blue" icon={<FiUsers />} />
+        <StatCard label="Active" value={activeCount || 'No data available'} color="green" icon={<FiCheck />} />
+        <StatCard label="New This Month" value={newThisMonth || 'No data available'} color="amber" icon={<FiUser />} />
+        <StatCard label="Suspended" value={suspendedCount || 'No data available'} color="red" icon={<FiX />} />
       </div>
+
       <Panel>
         <FilterRow>
           <SearchInput placeholder="Search customers…" value={search} onChange={e => setSearch(e.target.value)} />
@@ -1731,7 +1875,7 @@ function PageCustomers({ orders = [] }) {
         </FilterRow>
         <DataTable
           columns={[
-            { key:"name",   label:"Customer",  render:(v,r) => <div style={{ display:"flex", alignItems:"center", gap:8 }}><Avatar name={v} color={colors[r.id % colors.length]} /><span style={{ fontWeight:500 }}>{v}</span></div> },
+            { key:"name",   label:"Customer",  render:(v,r) => <div style={{ display:"flex", alignItems:"center", gap:8 }}><Avatar name={v} color={colors[typeof r.id === 'string' ? r.id.length % colors.length : 0]} /><span style={{ fontWeight:500 }}>{v}</span></div> },
             { key:"email",  label:"Email",     render:v => <span style={{ color:"var(--txt3)" }}>{v}</span> },
             { key:"orders", label:"Orders"    },
             { key:"spent",  label:"Total Spent", render:v => `RWF ${v.toLocaleString()}` },
@@ -1748,9 +1892,20 @@ function PageCustomers({ orders = [] }) {
 
 // ── STAFF ─────────────────────────────────────────────────────
 function PageStaff({ selectedBranch }) {
+  const { user } = useAuth();
+  const isSuperadmin = user?.role === 'superadmin';
+  const availableStaffRoles = isSuperadmin ? [
+    { value: 'cashier', label: 'Cashier' },
+    { value: 'storekeeper', label: 'Storekeeper (Inventory Manager)' },
+    { value: 'admin', label: 'Admin' },
+  ] : [
+    { value: 'cashier', label: 'Cashier' },
+    { value: 'storekeeper', label: 'Storekeeper (Inventory Manager)' },
+  ];
+
   const [showModal, setShowModal] = useState(false);
   const [staffList, setStaffList] = useState([]);
-  const [staffForm, setStaffForm] = useState({ name: '', email: '', role: 'cashier', branch: '', password: '' });
+  const [staffForm, setStaffForm] = useState({ name: '', email: '', role: 'cashier', branch: '', status: 'active', password: '' });
   const [selected, setSelected] = useState({});
   const [showEditModal, setShowEditModal] = useState(false);
   const [editUser, setEditUser] = useState(null);
@@ -1800,6 +1955,26 @@ function PageStaff({ selectedBranch }) {
   };
   const clearSelection = () => setSelected({});
 
+  const updateSelectedStatus = async (status) => {
+    const ids = Object.keys(selected).filter(k => selected[k]);
+    if (ids.length === 0) return showToast('No staff selected', 'error');
+    try {
+      const token = localStorage.getItem('token');
+      if (!token) return showToast('Not authenticated', 'error');
+      await Promise.all(ids.map(id => fetch(`${API_BASE}/api/auth/users/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ status }),
+      })));
+      showToast(`${status === 'inactive' ? 'Deactivated' : 'Activated'} selected users`, 'success');
+      setSelected({});
+      fetchStaff();
+    } catch (err) {
+      console.error('updateSelectedStatus error', err);
+      showToast('Failed to update selected users', 'error');
+    }
+  };
+
   const handleAddStaff = async (e) => {
     e.preventDefault();
     e.preventDefault();
@@ -1819,7 +1994,7 @@ function PageStaff({ selectedBranch }) {
       const res = await fetch(`${API_BASE}/api/auth/register`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ name: staffForm.name || 'Unnamed', email: staffForm.email, password, role, branch: staffForm.branch || undefined }),
+        body: JSON.stringify({ name: staffForm.name || 'Unnamed', email: staffForm.email, password, role, branch: staffForm.branch || undefined, status: staffForm.status }),
       });
       const body = await res.json();
       if (!res.ok) {
@@ -1836,11 +2011,11 @@ function PageStaff({ selectedBranch }) {
         role: created.role || role,
         branch: created.branch || staffForm.branch || '',
         lastLogin: '',
-        status: 'active',
+        status: created.status || staffForm.status || 'active',
       };
       setStaffList(prev => [newStaff, ...prev]);
       setShowModal(false);
-      setStaffForm({ name: '', email: '', role: 'cashier', branch: '', password: '' });
+      setStaffForm({ name: '', email: '', role: 'cashier', branch: '', status: 'active', password: '' });
       console.log('Created staff', newStaff);
       // If we auto-generated a password, show it so admin can share it with the new user
       if (!staffForm.password) {
@@ -1867,11 +2042,13 @@ function PageStaff({ selectedBranch }) {
       </div>
       <Panel title="Team Members" icon={<FiShield />}>
         <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', marginBottom:8 }}>
-          <div style={{ display:'flex', gap:8 }}>
+          <div style={{ display:'flex', gap:8, flexWrap:'wrap' }}>
             <Btn size="sm" onClick={() => fetchStaff()}>Refresh</Btn>
             <Btn size="sm" onClick={selectAll}>Select All</Btn>
             <Btn size="sm" onClick={clearSelection}>Clear</Btn>
             <Btn size="sm" variant="danger" onClick={deleteSelected}>Delete Selected</Btn>
+            <Btn size="sm" onClick={() => updateSelectedStatus('inactive')}>Deactivate Selected</Btn>
+            <Btn size="sm" onClick={() => updateSelectedStatus('active')}>Activate Selected</Btn>
           </div>
           <div style={{ fontSize:13, color:'var(--txt3)' }}>{Object.keys(selected).filter(k=>selected[k]).length} selected</div>
         </div>
@@ -1919,6 +2096,13 @@ function PageStaff({ selectedBranch }) {
                 </div>
               )}
             </FormGroup>
+            <FormGroup label="Status">
+              <Select value={staffForm.status} onChange={e => setStaffForm({...staffForm, status: e.target.value})}>
+                <option value="active">Active</option>
+                <option value="inactive">Inactive</option>
+                <option value="suspended">Suspended</option>
+              </Select>
+            </FormGroup>
             <FormGroup label="Branch">
               <Select value={staffForm.branch} onChange={e => setStaffForm({...staffForm, branch: e.target.value})}>
                 {BRANCH_OPTIONS.map(opt => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
@@ -1939,7 +2123,7 @@ function PageStaff({ selectedBranch }) {
               const token = localStorage.getItem('token');
               if (!token) return showToast('Not authenticated', 'error');
               const id = editUser._id || editUser.id;
-              const payload = { name: editUser.name, email: editUser.email, role: editUser.role, branch: editUser.branch || undefined };
+              const payload = { name: editUser.name, email: editUser.email, role: editUser.role, status: editUser.status, branch: editUser.branch || undefined };
               const res = await fetch(`${API_BASE}/api/auth/users/${id}`, {
                 method: 'PATCH', headers: { 'Content-Type':'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify(payload)
               });
@@ -1971,6 +2155,13 @@ function PageStaff({ selectedBranch }) {
                   </div>
                 )}
               </FormGroup>
+              <FormGroup label="Status">
+                <Select value={editUser.status || 'active'} onChange={e => setEditUser({...editUser, status: e.target.value})}>
+                  <option value="active">Active</option>
+                  <option value="inactive">Inactive</option>
+                  <option value="suspended">Suspended</option>
+                </Select>
+              </FormGroup>
               <FormGroup label="Branch">
                 <Select value={editUser.branch || ''} onChange={e => setEditUser({...editUser, branch: e.target.value})}>
                   {BRANCH_OPTIONS.map(opt => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
@@ -1997,6 +2188,35 @@ function PageReports({ orders = [], selectedBranch = '' }) {
   const successful = filteredOrders.filter(o => o.paymentStatus === 'paid').length;
   const failed = filteredOrders.filter(o => o.paymentStatus === 'failed' || o.paymentStatus === 'refunded').length;
   const collectionRate = totalOrders ? Math.round((filteredOrders.filter(o => o.status === 'collected').length / totalOrders) * 100) : 0;
+  const reportRows = useMemo(() => {
+    const now = new Date();
+    const groups = {
+      Today: (filteredOrders || []).filter(o => {
+        const d = new Date(o.createdAt || o.updatedAt || '');
+        return !isNaN(d) && d.toDateString() === now.toDateString();
+      }),
+      'This Week': (filteredOrders || []).filter(o => {
+        const d = new Date(o.createdAt || o.updatedAt || '');
+        const diff = (now - d) / (1000 * 60 * 60 * 24);
+        return !isNaN(d) && diff >= 0 && diff < 7;
+      }),
+      'This Month': (filteredOrders || []).filter(o => {
+        const d = new Date(o.createdAt || o.updatedAt || '');
+        return !isNaN(d) && d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear();
+      }),
+      'This Year': (filteredOrders || []).filter(o => {
+        const d = new Date(o.createdAt || o.updatedAt || '');
+        return !isNaN(d) && d.getFullYear() === now.getFullYear();
+      }),
+    };
+    return Object.entries(groups).map(([periodLabel, rows]) => ({
+      period: periodLabel,
+      orders: rows.length,
+      collections: rows.filter(o => o.status === 'collected').length,
+      cancellations: rows.filter(o => o.status === 'cancelled').length,
+      refunds: rows.filter(o => o.paymentStatus === 'refunded').length,
+    }));
+  }, [filteredOrders]);
   return (
     <div>
       <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between", marginBottom:16, flexWrap:'wrap', gap:10 }}>
@@ -2041,7 +2261,6 @@ function PageReports({ orders = [], selectedBranch = '' }) {
           </div>
         </div>
       </div>
-
       <Panel title="Summary Report" icon={<FiBarChart2 />}>
         <DataTable
           columns={[
@@ -2051,7 +2270,7 @@ function PageReports({ orders = [], selectedBranch = '' }) {
             { key:"cancellations", label:"Cancelled"    },
             { key:"refunds",       label:"Refunds"      },
           ]}
-          rows={(MONTHLY_REPORT || []).length === 0 ? [] : MONTHLY_REPORT}
+          rows={reportRows}
         />
       </Panel>
     </div>
@@ -2060,31 +2279,32 @@ function PageReports({ orders = [], selectedBranch = '' }) {
 
 // ── NOTIFICATIONS ─────────────────────────────────────────────
 function PageNotifications({ promotions = [], setPromotions }) {
-  const [showModal, setShowModal] = useState(false);
-  const [form, setForm] = useState({ title:'', content:'', image:'', published: false });
+  const [showPromoModal, setShowPromoModal] = useState(false);
+  const [promoForm, setPromoForm] = useState({ title:'', content:'', image:'', published: false });
 
-  const refresh = async () => {
+  const refreshPromotions = async () => {
     try {
       const token = localStorage.getItem('token');
       const res = await fetch(`${API_BASE}/api/promotions/all`, { headers: { ...(token?{ Authorization:`Bearer ${token}` }:{}) } });
       const data = await safeParseResponse(res);
       if (res.ok) setPromotions(data.promotions || []);
       else showToast(data.message || data._text || 'Failed to load promotions', 'error');
-    } catch (e) { /* ignore */ }
+    } catch (e) { showToast('Unable to refresh promotions', 'error'); }
   };
 
-  const save = async () => {
+  const savePromotion = async () => {
     try {
       const token = localStorage.getItem('token');
       const url = `${API_BASE}/api/promotions`;
-      const safePromo = { title: form.title || '', content: form.content || '', image: form.image || '', published: !!form.published };
-      console.log('DEBUG: POST promotions ->', url, safePromo, 'token?', !!token);
+      const safePromo = { title: promoForm.title || '', content: promoForm.content || '', image: promoForm.image || '', published: !!promoForm.published };
       const res = await fetch(url, { method: 'POST', headers: { 'Content-Type':'application/json', ...(token?{ Authorization:`Bearer ${token}` }:{}) }, body: JSON.stringify(safePromo) });
       const data = await safeParseResponse(res);
-      if (!res.ok) throw new Error(data.message || data._text || 'Failed');
-      setShowModal(false);
-      refresh();
-    } catch (err) { showToast(err.message || 'Failed', 'error'); }
+      if (!res.ok) throw new Error(data.message || data._text || 'Failed to create promotion');
+      setShowPromoModal(false);
+      setPromoForm({ title:'', content:'', image:'', published: false });
+      refreshPromotions();
+      showToast('Promotion saved', 'success');
+    } catch (err) { showToast(err.message || 'Failed to save promotion', 'error'); }
   };
 
   const togglePublish = async (p) => {
@@ -2092,12 +2312,12 @@ function PageNotifications({ promotions = [], setPromotions }) {
       const token = localStorage.getItem('token');
       const res = await fetch(`${API_BASE}/api/promotions/${p._id}`, { method: 'PATCH', headers: { 'Content-Type':'application/json', ...(token?{ Authorization:`Bearer ${token}` }:{}) }, body: JSON.stringify({ published: !p.published }) });
       const data = await safeParseResponse(res);
-      if (res.ok) refresh();
+      if (res.ok) refreshPromotions();
       else showToast(data.message || data._text || 'Failed to update', 'error');
-    } catch (e) { /* ignore */ }
+    } catch (e) { showToast('Unable to update promotion', 'error'); }
   };
 
-  const remove = async (p) => {
+  const removePromotion = async (p) => {
     window.dispatchEvent(new CustomEvent('app-confirm', { detail: { message: 'Delete this promotion?', onConfirm: async () => {
       try {
         const token = localStorage.getItem('token');
@@ -2106,52 +2326,58 @@ function PageNotifications({ promotions = [], setPromotions }) {
         if (!res.ok) throw new Error('Failed to delete');
         setPromotions(prev => prev.filter(x => (x._id||x.id) !== id));
         showToast('Promotion deleted', 'success');
-      } catch (e) { showToast(e.message || 'Failed to delete', 'error'); }
+      } catch (err) { showToast(err.message || 'Failed to delete', 'error'); }
     } } }));
-    return;
   };
 
   return (
     <div>
-      <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between", marginBottom:16 }}>
-        <div style={{ fontSize:18, fontWeight:500 }}>Promotions & Notifications</div>
-        <div style={{ display:'flex', gap:8 }}>
-          <Btn size="sm" onClick={() => refresh()}>Refresh</Btn>
-          <Btn size="sm" variant="primary" onClick={() => setShowModal(true)}>New Promotion</Btn>
+      <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between", marginBottom:16, flexWrap:'wrap', gap:8 }}>
+        <div style={{ fontSize:18, fontWeight:500 }}>Promotions</div>
+        <div style={{ display:'flex', gap:8, flexWrap:'wrap' }}>
+          <Btn size="sm" onClick={refreshPromotions}>Refresh</Btn>
+          <Btn size="sm" variant="primary" onClick={() => setShowPromoModal(true)}>New Promotion</Btn>
         </div>
       </div>
-      <Panel>
-        {(promotions || []).map((p, i) => (
-          <div key={p._id || i} style={{ display:"flex", gap:10, padding:"12px 0", borderBottom:"0.5px solid var(--brd)" }}>
-            <div style={{ width:60, height:60, borderRadius:8, background:'#fafafa', display:"flex", alignItems:"center", justifyContent:"center", overflow:'hidden', flexShrink:0 }}>
-              {p.image ? <img src={p.image} alt="promo" style={{ width:'100%', height:'100%', objectFit:'cover' }} /> : <FiBell size={28} />}
-            </div>
-            <div style={{ flex:1 }}>
-              <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between' }}>
-                <div>
-                  <div style={{ fontSize:13, fontWeight:500, color:"var(--txt)" }}>{p.title}</div>
-                  <div style={{ fontSize:11, color:"var(--txt3)", marginTop:2 }}>{p.content}</div>
+
+      <Panel title="Promotions" icon={<FiTag />}>
+          {(promotions || []).length > 0 ? (
+            promotions.map((p, i) => (
+              <div key={p._id || p.id || i} className={`promo-card ${p.published ? 'promo-published' : ''}`} style={{ marginBottom:12 }}>
+                <div className="promo-card-image">
+                  {p.image ? <img src={p.image} alt="promo" /> : <FiBell size={28} />}
                 </div>
-                <div style={{ display:'flex', gap:8 }}>
-                  <Btn size="sm" onClick={() => togglePublish(p)}>{p.published ? 'Unpublish' : 'Publish'}</Btn>
-                  <Btn size="sm" variant="danger" onClick={() => remove(p)}>Delete</Btn>
+                <div className="promo-card-body">
+                  <div className="promo-card-header">
+                    <div>
+                      <div className="promo-card-title">{p.title}</div>
+                      <div className="promo-card-text">{p.content}</div>
+                    </div>
+                    {p.published && <span className="promo-status-badge">Published</span>}
+                  </div>
+                  <div className="promo-card-actions">
+                    <Btn size="sm" onClick={() => togglePublish(p)}>{p.published ? 'Unpublish' : 'Publish'}</Btn>
+                    <Btn size="sm" variant="danger" onClick={() => removePromotion(p)}>Delete</Btn>
+                  </div>
                 </div>
               </div>
-            </div>
-          </div>
-        ))}
-      </Panel>
+            ))
+          ) : (
+            <div style={{ color:'var(--txt3)' }}>No promotions are available yet.</div>
+          )}
+        </Panel>
 
-      <Modal open={showModal} onClose={() => setShowModal(false)} title="New Promotion"
-        footer={<><Btn size="sm" onClick={() => setShowModal(false)}>Cancel</Btn><Btn size="sm" variant="primary" onClick={save}>Create</Btn></>}
+      <Modal open={showPromoModal} onClose={() => setShowPromoModal(false)} title="New Promotion"
+        footer={<><Btn size="sm" onClick={() => setShowPromoModal(false)}>Cancel</Btn><Btn size="sm" variant="primary" onClick={savePromotion}>Create</Btn></>}
       >
         <div style={{ display:'grid', gap:10 }}>
-          <FormGroup label="Title"><Input value={form.title} onChange={e => setForm({...form, title: e.target.value})} /></FormGroup>
-          <FormGroup label="Content"><Textarea value={form.content} onChange={e => setForm({...form, content: e.target.value})} /></FormGroup>
-          <FormGroup label="Image URL"><Input value={form.image} onChange={e => setForm({...form, image: e.target.value})} placeholder="https://..." /></FormGroup>
-          <label style={{ display:'flex', alignItems:'center', gap:8 }}><input type="checkbox" checked={form.published} onChange={e => setForm({...form, published: e.target.checked})} /> Publish immediately</label>
+          <FormGroup label="Title"><Input value={promoForm.title} onChange={e => setPromoForm({...promoForm, title: e.target.value})} /></FormGroup>
+          <FormGroup label="Content"><Textarea value={promoForm.content} onChange={e => setPromoForm({...promoForm, content: e.target.value})} /></FormGroup>
+          <FormGroup label="Image URL"><Input value={promoForm.image} onChange={e => setPromoForm({...promoForm, image: e.target.value})} placeholder="https://..." /></FormGroup>
+          <label style={{ display:'flex', alignItems:'center', gap:8 }}><input type="checkbox" checked={promoForm.published} onChange={e => setPromoForm({...promoForm, published: e.target.checked})} /> Publish immediately</label>
         </div>
       </Modal>
+
     </div>
   );
 }
@@ -2260,18 +2486,25 @@ export default function AdminDashboard() {
     "--brd": "rgba(0,0,0,0.09)", "--brd2": "rgba(0,0,0,0.15)",
   };
 
+  const getBranchFilteredOrders = (ordersData = []) => {
+    return selectedBranch ? (ordersData || []).filter(o => String(o.branch || '').toUpperCase() === selectedBranch) : (ordersData || []);
+  };
+
   const PAGES = {
-    overview:      ({ products, orders, promotions }) => <PageOverview setPage={setPage} products={products} orders={orders} promotions={promotions} />,
-    orders:        ({ orders }) => <PageOrders orders={orders} />,
-    payments:      ({ orders }) => <PagePayments orders={orders} />,
-    qrcodes:       ({ orders }) => <PageQRCodes orders={orders} />,
-    collection:    ({ orders, setOrders }) => <PageCollection orders={orders} setOrders={setOrders} />,
+    overview:      ({ products, orders, promotions }) => {
+      const branchOrders = getBranchFilteredOrders(orders);
+      return <PageOverview setPage={setPage} products={products} orders={branchOrders} promotions={promotions} />;
+    },
+    orders:        ({ orders }) => <PageOrders orders={getBranchFilteredOrders(orders)} selectedBranch={selectedBranch} />,
+    payments:      ({ orders }) => <PagePayments orders={getBranchFilteredOrders(orders)} selectedBranch={selectedBranch} />,
+    qrcodes:       ({ orders }) => <PageQRCodes orders={getBranchFilteredOrders(orders)} selectedBranch={selectedBranch} />,
+    collection:    ({ orders, setOrders }) => <PageCollection orders={getBranchFilteredOrders(orders)} setOrders={setOrders} selectedBranch={selectedBranch} />,
     products:      ({ products, setProducts }) => <PageProducts products={products} setProducts={setProducts} />,
     categories:    ({}) => <PageCategories />,
     inventory:     ({ products, setProducts }) => <PageInventory products={products} setProducts={setProducts} />,
-    customers:     ({ orders }) => <PageCustomers orders={orders} />,
+    customers:     ({ orders }) => <PageCustomers orders={getBranchFilteredOrders(orders)} selectedBranch={selectedBranch} />,
     staff:         ({}) => <PageStaff selectedBranch={selectedBranch} />,
-    reports:       ({ orders }) => <PageReports orders={orders} selectedBranch={selectedBranch} />,
+    reports:       ({ orders }) => <PageReports orders={getBranchFilteredOrders(orders)} selectedBranch={selectedBranch} />,
     notifications: ({ promotions, setPromotions }) => <PageNotifications promotions={promotions} setPromotions={setPromotions} />,
     settings:      ({}) => <PageSettings />,
   };

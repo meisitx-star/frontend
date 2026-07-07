@@ -7,6 +7,12 @@ import { Navbar, Footer } from './Layout';
 import { showToast } from '../lib/toast';
 import { getPriceDetails } from '../lib/pricing';
 const API_BASE = import.meta.env.VITE_API_BASE || 'http://localhost:5000';
+const BRANCH_OPTIONS = [
+  { value: 'KIGALI', label: 'Kigali' },
+  { value: 'MUSANZE', label: 'Musanze' },
+  { value: 'RWAMAGANA', label: 'Rwamagana' },
+  { value: 'HUYE', label: 'Huye' },
+];
 
 export default function Checkout() {
   const navigate = useNavigate();
@@ -16,6 +22,7 @@ export default function Checkout() {
   const [showAddr, setShowAddr] = useState(false);
   const [newAddr, setNewAddr] = useState('');
   const [selectedAddress, setSelectedAddress] = useState(null);
+  const [selectedBranch, setSelectedBranch] = useState(BRANCH_OPTIONS[0]?.value || '');
   const [instructions, setInstructions] = useState('');
   const [method, setMethod] = useState('momo');
   const [loading, setLoading] = useState(false);
@@ -30,6 +37,9 @@ export default function Checkout() {
   },[user]);
 
   const subtotal = cart.reduce((s,i)=>s + getPriceDetails(i).currentPrice * (i.qty||1),0);
+  const TAX_RATE = 0.18;
+  const vat = Number((subtotal * TAX_RATE).toFixed(2));
+  const total = Number((subtotal + vat).toFixed(2));
 
   const addAddress = () => {
     if(!newAddr) return;
@@ -58,7 +68,18 @@ export default function Checkout() {
         sku: i.sku || null,
         image: i.image || i.img || null,
       }));
-      const payload = { cart: sanitizedCart, instructions, address: selectedAddress ? selectedAddress.text : null, method };
+      if (!selectedBranch) {
+      showToast('Select a pickup branch', 'error');
+      setLoading(false);
+      return;
+    }
+    const payload = {
+      cart: sanitizedCart,
+      branch: selectedBranch,
+      instructions,
+      address: selectedAddress ? selectedAddress.text : null,
+      method,
+    };
       console.debug('DEBUG checkout payload', payload);
       const res = await fetch(`${API_BASE}/api/checkout`, {
         method: 'POST', headers: { 'Content-Type': 'application/json', ...(token?{Authorization:`Bearer ${token}`}:{}) },
@@ -79,6 +100,7 @@ export default function Checkout() {
         paymentStatus: ord.paymentStatus || null,
         qrPayload: ord.qrPayload || null,
         qrCode: ord.qrCode || null,
+        notes: ord.notes || ord.instructions || '',
         items: (ord.items || []).map(i => ({ name: i.name, price: i.price, qty: i.qty })),
         paymentDetails: ord.paymentDetails || null,
       };
@@ -116,7 +138,13 @@ export default function Checkout() {
             {/* Pickup / Location selection */}
             <div className="mb-6">
               <div className="flex justify-between items-center mb-3"><h3 className="font-bold">Pickup Location</h3><button onClick={()=>setShowAddr(true)} className="text-sm bg-amber-100 px-3 py-1 rounded">+ Add New</button></div>
-              <div className="space-y-3">
+              <div className="mb-4">
+              <label className="block text-sm font-medium text-gray-700 mb-2">Pickup Branch</label>
+              <select value={selectedBranch} onChange={e => setSelectedBranch(e.target.value)} className="w-full p-3 border rounded">
+                {BRANCH_OPTIONS.map(opt => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
+              </select>
+            </div>
+            <div className="space-y-3">
                 {addresses.length===0 && <div className="p-4 border rounded text-gray-500">No saved addresses yet.</div>}
                 {addresses.map(a=> (
                   <label key={a.id} className={`block p-4 border rounded cursor-pointer ${selectedAddress && selectedAddress.id===a.id? 'border-amber-400 ring-1 ring-amber-200':''}`}>
@@ -200,8 +228,9 @@ export default function Checkout() {
             </div>
             <div className="pt-4 mt-4 vc-border-top">
               <div className="flex justify-between text-sm mb-2"><span className="text-gray-400">Subtotal</span><span>RWF {subtotal.toLocaleString()}</span></div>
+              <div className="flex justify-between text-sm mb-2"><span className="text-gray-400">VAT 18%</span><span>RWF {vat.toLocaleString()}</span></div>
               <div className="flex justify-between text-sm mb-2"><span className="text-gray-400">Pickup Fee</span><span>RWF 0</span></div>
-              <div className="flex justify-between text-lg font-bold mt-3"><span>Total</span><span className="text-amber-600">RWF {subtotal.toLocaleString()}</span></div>
+              <div className="flex justify-between text-lg font-bold mt-3"><span>Total (incl. VAT)</span><span className="text-amber-600">RWF {total.toLocaleString()}</span></div>
             </div>
           </div>
         </aside>

@@ -8,6 +8,7 @@ import {
 import { useRef, useEffect } from "react";
 
 import { loadCart } from '../lib/cart.js';
+import { APPROVED_CATEGORY_NAMES } from '../lib/categories';
 const API_BASE = import.meta.env.VITE_API_BASE || 'http://localhost:5000';
 export function Navbar({ cart = [], onCartOpen, requireAuth }) {
   const { user, logout } = useAuth();
@@ -20,20 +21,7 @@ export function Navbar({ cart = [], onCartOpen, requireAuth }) {
   const [query, setQuery] = useState("");
   const [mobileOpen, setMobileOpen] = useState(false);
 
-  const [categories, setCategories] = useState([
-    "Electrical Cables & Wires",
-    "Switches & Sockets",
-    "Circuit Breakers",
-    "LED Lighting",
-    "Solar & Inverters",
-    "Batteries & Generators",
-    "Electrical Panels",
-    "Cement",
-    "Bricks",
-    "Sand & Gravel",
-    "Roofing Sheets",
-    "Tiles & Paint",
-  ]);
+  const [categories, setCategories] = useState(APPROVED_CATEGORY_NAMES);
 
   useEffect(() => {
     let mounted = true;
@@ -266,20 +254,7 @@ export function Navbar({ cart = [], onCartOpen, requireAuth }) {
 
 
 export function Footer() {
-  const [categories, setCategories] = useState([
-    "Electrical Cables & Wires",
-    "Switches & Sockets",
-    "Circuit Breakers",
-    "LED Lighting",
-    "Solar & Inverters",
-    "Batteries & Generators",
-    "Electrical Panels",
-    "Cement",
-    "Bricks",
-    "Sand & Gravel",
-    "Roofing Sheets",
-    "Tiles & Paint",
-  ]);
+  const [categories, setCategories] = useState(APPROVED_CATEGORY_NAMES);
 
   useEffect(() => {
     let mounted = true;
